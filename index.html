@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Controle do LED — ESP32</title>
+<style>
+:root{
+  --bg:#0e1620;
+  --grid:rgba(120,150,180,.06);
+  --panel:#16212e;
+  --panel-edge:#22303f;
+  --ink:#e6edf3;
+  --muted:#8b9bb0;
+  --amber:#ffc233;
+  --amber-soft:rgba(255,194,51,.20);
+  --off:#3a4757;
+  --ok:#37d67a;
+  --err:#ff6b6b;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;
+  font-family:var(--sans);
+  color:var(--ink);
+  background:
+    linear-gradient(var(--grid) 1px,transparent 1px) 0 0/28px 28px,
+    linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/28px 28px,
+    radial-gradient(1200px 600px at 50% -10%,#12202e,transparent),
+    var(--bg);
+  min-height:100%;
+  display:flex;align-items:center;justify-content:center;
+  padding:24px;
+}
+.card{
+  width:100%;max-width:420px;
+  background:linear-gradient(180deg,var(--panel),#121c27);
+  border:1px solid var(--panel-edge);
+  border-radius:18px;
+  padding:32px 28px 26px;
+  box-shadow:0 24px 60px rgba(0,0,0,.45);
+}
+.eyebrow{
+  font-family:var(--mono);font-size:11px;letter-spacing:.18em;
+  text-transform:uppercase;color:var(--muted);margin:0 0 4px;
+}
+h1{font-size:22px;font-weight:650;letter-spacing:-.01em;margin:0 0 24px}
+.stage{display:flex;flex-direction:column;align-items:center;gap:14px;padding:14px 0 22px}
+.led{
+  width:104px;height:104px;border-radius:50%;
+  background:radial-gradient(circle at 38% 32%,#556 0%,#2a3543 45%,#1a2431 100%);
+  border:1px solid #2c3a4b;position:relative;
+  transition:background .25s ease,box-shadow .25s ease;
+}
+.led::after{
+  content:"";position:absolute;top:16px;left:22px;width:28px;height:18px;border-radius:50%;
+  background:rgba(255,255,255,.10);filter:blur(2px);
+}
+.led.on{
+  background:radial-gradient(circle at 40% 34%,#fff3cf 0%,var(--amber) 42%,#b97e00 100%);
+  box-shadow:0 0 0 6px var(--amber-soft),0 0 42px 10px rgba(255,194,51,.55);
+  animation:pulse 2.4s ease-in-out infinite;
+}
+@keyframes pulse{
+  0%,100%{box-shadow:0 0 0 6px var(--amber-soft),0 0 40px 8px rgba(255,194,51,.45)}
+  50%{box-shadow:0 0 0 8px var(--amber-soft),0 0 56px 14px rgba(255,194,51,.65)}
+}
+.state-label{font-family:var(--mono);font-size:13px;letter-spacing:.12em;color:var(--muted)}
+.state-label b{color:var(--ink);font-weight:600}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}
+button{
+  font-family:var(--sans);font-size:15px;font-weight:600;
+  padding:14px 0;border-radius:12px;border:1px solid transparent;cursor:pointer;
+  transition:transform .06s ease,filter .15s ease,background .15s ease;
+}
+button:active{transform:translateY(1px)}
+button:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.on-btn{background:var(--amber);color:#241a00;border-color:#e0a800}
+.on-btn:hover{filter:brightness(1.06)}
+.off-btn{background:#1d2836;color:var(--ink);border-color:#31465c}
+.off-btn:hover{background:#243346}
+.status{
+  margin-top:18px;font-family:var(--mono);font-size:12px;line-height:1.6;color:var(--muted);
+  border-top:1px dashed var(--panel-edge);padding-top:14px;
+}
+.status .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--off);margin-right:7px;vertical-align:middle}
+.status.ok .dot{background:var(--ok)}
+.status.err .dot{background:var(--err)}
+@media (prefers-reduced-motion:reduce){
+  .led.on{animation:none}
+  button{transition:none}
+}
+</style>
+</head>
+<body>
+  <main class="card">
+    <p class="eyebrow">ESP32 · Controle remoto</p>
+    <h1>Controle do LED</h1>
+
+    <div class="stage">
+      <div id="led" class="led" role="img" aria-label="Indicador do LED"></div>
+      <div class="state-label">estado: <b id="stateText">—</b></div>
+    </div>
+
+    <div class="btns">
+      <button class="on-btn" id="btnOn">Ligar</button>
+      <button class="off-btn" id="btnOff">Desligar</button>
+    </div>
+
+    <div class="status" id="status" aria-live="polite">
+      <span class="dot"></span><span id="statusText">Conectando ao Supabase…</span>
+    </div>
+  </main>
+
+<script>
+/* ============================================================
+   PREENCHA COM OS DADOS DO SEU PROJETO SUPABASE
+   (painel Supabase -> Settings -> API)
+   ============================================================ */
+const SUPABASE_URL = "https://ktgrpczvwfkozgbrntsd.supabase.co";       // Project URL
+const SUPABASE_KEY = "sb_publishable_rGht1zJuvyIuc8zrLWl7oA_z5TQQvNv";  // chave pública (anon / publishable)
+const TABELA   = "led";
+const LINHA_ID = 1;
+/* ============================================================ */
+
+const headers = {
+  "apikey": SUPABASE_KEY,
+  "Authorization": "Bearer " + SUPABASE_KEY,
+  "Content-Type": "application/json"
+};
+const $ = (id) => document.getElementById(id);
+
+function render(estado){
+  $("led").classList.toggle("on", !!estado);
+  $("stateText").textContent = estado ? "LIGADO" : "DESLIGADO";
+}
+function setStatus(msg, kind){
+  $("statusText").textContent = msg;
+  $("status").className = "status" + (kind ? " " + kind : "");
+}
+
+async function lerEstado(){
+  try{
+    const url = `${SUPABASE_URL}/rest/v1/${TABELA}?id=eq.${LINHA_ID}&select=estado`;
+    const r = await fetch(url, { headers });
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    const data = await r.json();
+    const estado = data[0]?.estado ?? false;
+    render(estado);
+    setStatus("Sincronizado · " + new Date().toLocaleTimeString(), "ok");
+  }catch(e){
+    setStatus("Sem conexão: " + e.message + ". Confira URL, chave e políticas RLS.", "err");
+  }
+}
+
+async function setEstado(estado){
+  try{
+    const url = `${SUPABASE_URL}/rest/v1/${TABELA}?id=eq.${LINHA_ID}`;
+    const r = await fetch(url, { method:"PATCH", headers, body: JSON.stringify({ estado }) });
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    render(estado);
+    setStatus((estado ? "Ligado" : "Desligado") + " · " + new Date().toLocaleTimeString(), "ok");
+  }catch(e){
+    setStatus("Falha ao gravar: " + e.message, "err");
+  }
+}
+
+$("btnOn").addEventListener("click", () => setEstado(true));
+$("btnOff").addEventListener("click", () => setEstado(false));
+
+lerEstado();
+setInterval(lerEstado, 2000); // mantém a página em sincronia com o banco
+</script>
+</body>
+</html>
